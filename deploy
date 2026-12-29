@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 //     ./deploy WORKER --account ID [--profile NAME] [--beside https://crm.example.com]
-import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync, statSync } from 'node:fs';
 
 type Release = { until: string; files: string[] };
 
@@ -15,7 +15,8 @@ if (!name || !account || !/^[a-z][a-z0-9-]{1,50}$/.test(name)) {
   console.error('It is: ./deploy WORKER --account ID [--profile NAME] [--beside https://crm.example.com]');
   process.exit(1);
 }
-if (!existsSync('build/index.html')) {
+const made = Number(await Bun.$`git log -1 --format=%ct`.text()) * 1000;
+if (!existsSync('build/index.html') || statSync('build/index.html').mtimeMs < made) {
   console.error('Build it first: ./check.sh build');
   process.exit(1);
 }
