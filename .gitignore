@@ -1,0 +1,16 @@
+node_modules/
+dist/
+/build
+/src/locales/generated
+/.scope/
+.look/
+.cache/
+coverage/
+*.tsbuildinfo
+.swc/
+.env
+.env.*
+!.env.example
+*.pem
+.DS_Store
+.deployed/

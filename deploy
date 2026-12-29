@@ -1,0 +1,90 @@
+#!/usr/bin/env bun
+//     ./deploy WORKER --account ID [--profile NAME] [--beside https://crm.example.com]
+import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+
+type Release = { until: string; files: string[] };
+
+const args = process.argv.slice(2);
+const told = (name: string) => {
+  const i = args.indexOf(`--${name}`);
+  return i < 0 ? undefined : args.splice(i, 2)[1];
+};
+const account = told('account'), profile = told('profile'), beside = told('beside')?.replace(/\/$/, '');
+const [name] = args;
+if (!name || !account || !/^[a-z][a-z0-9-]{1,50}$/.test(name)) {
+  console.error('It is: ./deploy WORKER --account ID [--profile NAME] [--beside https://crm.example.com]');
+  process.exit(1);
+}
+if (!existsSync('build/index.html')) {
+  console.error('Build it first: ./check.sh build');
+  process.exit(1);
+}
+
+const KEPT_FOR = 30 * 86_400_000, MOST_FILES = 15_000;
+const HEADERS = `/*
+  Content-Security-Policy: script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; frame-ancestors 'self'; object-src 'none'; base-uri 'self'
+  X-Content-Type-Options: nosniff
+  Strict-Transport-Security: max-age=31536000
+/assets/*
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+`;
+const WORKER = 'export default { fetch: (request, env) => env.ASSETS.fetch(request) }\n';
+
+const files_in = (dir: string, at = ''): string[] =>
+  readdirSync(`${dir}${at}`, { withFileTypes: true }).flatMap((one) =>
+    one.isDirectory() ? files_in(dir, `${at}/${one.name}`) : [`${at}/${one.name}`],
+  );
+
+const shelf = `${import.meta.dir}/.deployed/${name}`, out = `${shelf}/.cloudflare/output`, one = `${out}/v1/workers/default`;
+rmSync(out, { recursive: true, force: true });
+mkdirSync(`${one}/bundle`, { recursive: true });
+writeFileSync(`${one}/bundle/main.js`, WORKER);
+cpSync('build', `${one}/assets`, { recursive: true, filter: (file) => !/\.(br|gz)$/.test(file) });
+writeFileSync(`${one}/assets/_headers`, HEADERS);
+
+const now = files_in(`${one}/assets`, '/assets'), there = new Set(now), at = new Date().toISOString();
+const before: Release[] = [];
+if (beside) {
+  const live = (await fetch(`${beside}/releases.json`, { signal: AbortSignal.timeout(20_000) }).then((r) =>
+    r.ok && r.headers.get('content-type')?.includes('json') ? r.json() : undefined,
+  )) as { now: string[]; before: Release[] } | undefined;
+  let count = now.length;
+  for (const release of live ? [{ until: at, files: live.now }, ...live.before] : []) {
+    const files = release.files.filter((file) => !there.has(file));
+    if (files.length === 0 || Date.parse(release.until) < Date.now() - KEPT_FOR || (count += files.length) > MOST_FILES) continue;
+    before.push({ until: release.until, files });
+  }
+  const wanted = [...new Set(before.flatMap((release) => release.files))], older = `${shelf}/older`;
+  await Promise.all(
+    Array.from({ length: 16 }, async () => {
+      for (let file; (file = wanted.pop()); ) {
+        if (!existsSync(older + file)) {
+          const got = await fetch(beside + file, { headers: { 'x-scope-again': '1' } });
+          if (!got.ok) continue;
+          await Bun.write(older + file, await got.arrayBuffer());
+        }
+        await Bun.write(`${one}/assets${file}`, Bun.file(older + file));
+      }
+    }),
+  );
+}
+writeFileSync(`${one}/assets/releases.json`, JSON.stringify({ now, before }));
+writeFileSync(
+  `${one}/worker.config.json`,
+  JSON.stringify({
+    name, compatibilityDate: '2026-12-01', workersDev: false, previewUrls: false,
+    env: { ASSETS: { type: 'assets' } },
+    assets: { runWorkerFirst: true },
+    observability: { enabled: true, redactQueryString: true, logs: { invocationLogs: false } },
+    manifest: { type: 'complete', mainModule: 'main.js', modules: { 'main.js': { type: 'esm' } } },
+  }, null, 2),
+);
+writeFileSync(`${out}/v1/config.json`, JSON.stringify({ producer: { name: 'scope-old-screens', version: '1' }, settings: { accountId: account }, buildContext: { isPreview: false } }));
+
+const mark = (await Bun.$`git describe --always --dirty`.text()).trim();
+await Bun.$`${import.meta.dir}/node_modules/.bin/cf ${profile ? ['--profile', profile] : []} deploy --prebuilt --tag ${mark} --message ${`The old screens ${mark}`}`
+  .cwd(shelf)
+  .env({ ...process.env, CF_SEND_TELEMETRY: 'false', CI: '1', CLOUDFLARE_ACCOUNT_ID: account })
+  .quiet();
+console.log(`${name} gives the old screens of ${mark}, with the files of ${before.length} earlier versions beside them.`);
