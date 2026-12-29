@@ -1002,5 +1002,11 @@
   "Creation date": "Skapelsedatum",
   "Created by": "Skapad av",
   "Last update": "Senaste uppdatering",
-  "Updated by": "Uppdaterad av"
+  "Updated by": "Uppdaterad av",
+  "Added": "Tillagd",
+  "Added by": "Tillagd av",
+  "Added via": "Tillagd via",
+  "Last edited": "Senast ändrad",
+  "Last edited by": "Senast ändrad av",
+  "Last edited via": "Senast ändrad via"
 }
